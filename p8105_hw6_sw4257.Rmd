@@ -83,3 +83,67 @@ ggplot(city_or,
 ```
 
 In most cities, the adjusted odds ratio is below 1, suggesting lower odds of a homicide being closed by arrest for male victims than for female victims of the same age and race. The estimates vary across cities. Some confidence intervals cross 1, so those city-specific results do not clearly distinguish the odds for male and female victims. The wider intervals also indicate less precise estimates in some cities.
+
+## Problem 2
+```{r weather_bootstrap}
+data("weather_df", package = "p8105.datasets")
+
+central_park_df = weather_df |>
+  filter(name == "CentralPark_NY") |>
+  select(tmax, tmin, prcp) |>
+  drop_na()
+
+set.seed(4257)
+
+bootstrap_results = modelr::bootstrap(central_park_df, 5000) |>
+  mutate(results = map(strap, \(boot_sample) {
+    fit = lm(tmax ~ tmin + prcp, data = as_tibble(boot_sample))
+    coefficients = broom::tidy(fit)
+    tibble(r_squared = broom::glance(fit)$r.squared,
+           beta_ratio =
+             coefficients$estimate[coefficients$term == "tmin"] /
+             coefficients$estimate[coefficients$term == "prcp"])})) |>
+  select(results) |>
+  unnest(results)
+
+bootstrap_ci = tibble(
+  statistic = c("R-squared", "tmin / prcp coefficient ratio"),
+  lower = c(quantile(bootstrap_results$r_squared, 0.025),
+            quantile(bootstrap_results$beta_ratio, 0.025)),
+  upper = c(quantile(bootstrap_results$r_squared, 0.975),
+            quantile(bootstrap_results$beta_ratio, 0.975)))
+
+bootstrap_ci |>
+  knitr::kable(digits = 3,
+               col.names = c("Statistic", "2.5% quantile", "97.5% quantile"),
+               caption = "Bootstrap percentile confidence intervals")
+```
+
+```{r r_squared_plot, fig.width=8, fig.height=5, dpi=300, out.width="100%"}
+ggplot(bootstrap_results, aes(x = r_squared)) +
+  geom_histogram(bins = 40, fill = "#4E79A7", color = "white") +
+  labs(title = "Bootstrap Distribution of R-squared",
+       x = "R-squared",
+       y = "Number of bootstrap samples") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+The bootstrap distribution of \(R^2\) is unimodal and centered near `r sprintf("%.3f", median(bootstrap_results$r_squared))`. The 95% percentile confidence interval is `r sprintf("%.3f", bootstrap_ci$lower[bootstrap_ci$statistic == "R-squared"])` to `r sprintf("%.3f", bootstrap_ci$upper[bootstrap_ci$statistic == "R-squared"])`. Across the bootstrap samples, the model consistently explains a high proportion of the variation in maximum temperature.
+
+
+```{r beta_ratio_plot, fig.width=8, fig.height=5, dpi=300, out.width="100%"}
+ggplot(bootstrap_results, aes(x = beta_ratio)) +
+  geom_histogram(bins = 50, fill = "#E15759", color = "white") +
+  scale_x_continuous(transform = scales::pseudo_log_trans(sigma = 500)) +
+  labs(title = "Bootstrap Distribution of the Coefficient Ratio",
+       subtitle = "The horizontal axis compresses extreme values",
+       x = "tmin coefficient / prcp coefficient",
+       y = "Number of bootstrap samples") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5),
+        plot.subtitle = element_text(hjust = 0.5))
+```
+
+The bootstrap distribution of the ratio of the `tmin` and `prcp` coefficients is concentrated at negative values but has long tails and some positive values. Its 95% percentile confidence interval is `r scales::number(bootstrap_ci$lower[bootstrap_ci$statistic == "tmin / prcp coefficient ratio"], accuracy = 1)` to `r scales::number(bootstrap_ci$upper[bootstrap_ci$statistic == "tmin / prcp coefficient ratio"], accuracy = 1)`. This ratio is unstable because the estimated `prcp` coefficient is close to zero and changes sign in some bootstrap samples; dividing by a small coefficient produces extreme values.
+
